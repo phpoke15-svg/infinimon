@@ -2,5 +2,6 @@
 
 An original open world monster collecting game that runs in the browser.
 
-- `index.html`: the solo version, at https://phpoke15-svg.github.io/infinimon/
-- `online/`: the version with accounts and live players, deployed to Cloudflare Workers using `wrangler.jsonc`
+- `index.html`: the game, with free accounts, at https://phpoke15-svg.github.io/infinimon/
+- `supabase/schema.sql`: the accounts, saves and leaderboard database
+- `online/`: an unused version for Cloudflare Workers
