@@ -70,3 +70,14 @@ Creatures first, actions second, explanations last. One hot button per page.
 ## Where it lives
 
 `v3/story.js` (quirks, stamps, card art), `v3/reveal.js`, `v3/card.js`, `v3/daily.js`, `v3/feel.js`, `v3/look.css`. All are joined into `index.html` by `v3/up59.py`. Run `v3/visual_audit.py <label>` after any visual change.
+
+## Interface, rank and movement (January 2027)
+- Top left: player badge (rank ring, name, glims), place card, mini map, one goal card. Top right: three round buttons. Bottom: icon dock. Action buttons sit under the right thumb.
+- One goal at a time. Order: first steps, rank trial, daily goal. Never stack goal cards.
+- Sheets have a fixed header with a round close button. The main action stays pinned at the bottom when the page scrolls.
+- Battle: your monster low left, rival high right, name plates over the picture, health green, then yellow, then red. Odds and details sit behind a tap.
+- Icons come from `icons.js` only: single colour, 24 unit grid. No emoji.
+- Running: feet land where the ground is (0% slide), a real flight phase, arms opposite legs, lean grows with speed, speed eases in and out. Full speed adds dust, a slightly wider view and a step sound on each landing. All of it turns off with reduced motion, except the step sound.
+- Trees between the camera and a monster or player fade out.
+- Ranger Rank sets limits (level, egg slots, alphas) and bonuses. Every limit must say which rank lifts it.
+- Daily gifts never reset for a missed day.
