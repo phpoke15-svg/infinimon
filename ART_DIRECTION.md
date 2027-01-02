@@ -81,3 +81,5 @@ Creatures first, actions second, explanations last. One hot button per page.
 - Trees between the camera and a monster or player fade out.
 - Ranger Rank sets limits (level, egg slots, alphas) and bonuses. Every limit must say which rank lifts it.
 - Daily gifts never reset for a missed day.
+- Strongholds: ruin, then timber palisade, then grey stone, then pale stone with blue roofs. Always visible through the town arch.
+- Live players: channel per 64 step map square, at most 7 people each. `live.json` set to {"live":0} turns it off everywhere.
