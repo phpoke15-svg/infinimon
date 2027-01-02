@@ -1,0 +1,28 @@
+# Sends the game to itch.io after every update. Does nothing until both of these exist in the repository settings:
+#   variable ITCH_USER   your itch.io user name
+#   secret   ITCH_KEY    an API key from itch.io, Settings, API keys
+name: itch.io
+on:
+  push:
+    branches: [main]
+    paths: [index.html]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: itch
+jobs:
+  send:
+    if: vars.ITCH_USER != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Send to itch.io
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCH_KEY }}
+          WHO: ${{ vars.ITCH_USER }}
+        run: |
+          if [ -z "$BUTLER_API_KEY" ]; then echo "No ITCH_KEY yet, nothing sent."; exit 0; fi
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          mkdir -p tool game && unzip -q butler.zip -d tool && chmod +x tool/butler
+          cp index.html game/
+          ./tool/butler push game "$WHO/infinimon:html5" --userversion "${GITHUB_SHA::7}"
