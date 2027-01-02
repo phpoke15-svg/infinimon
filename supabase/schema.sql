@@ -238,3 +238,21 @@ exception when invalid_text_representation or numeric_value_out_of_range then re
 revoke execute on all functions in schema game from public, anon, authenticated;
 revoke execute on function public.inf_fac(text,text,jsonb) from public, authenticated;
 grant execute on function public.inf_fac(text,text,jsonb) to anon;
+
+-- Players online right now, worldwide. Each open game checks in once a minute with a random id that changes every visit. No names or accounts are stored here.
+create table game.online(p text primary key, at timestamptz not null default now());
+create index online_at on game.online(at);
+alter table game.online enable row level security;
+revoke all on game.online from public, anon, authenticated;
+create function public.inf_ping(p text, bye boolean default false) returns jsonb language plpgsql security definer set search_path='' as $$
+declare n int; begin
+ if p is null or p !~ '^[0-9a-f]{24}$' then return game.err('Bad id.'); end if;
+ if bye then delete from game.online o where o.p=inf_ping.p;
+ elsif game.ok('ping:'||game.ip(),30,interval '1 minute') then
+  insert into game.online as o(p,at) values(inf_ping.p,now()) on conflict on constraint online_pkey do update set at=now();
+  if random()<.05 then delete from game.online o where o.at<now()-interval '10 minutes'; end if;
+ end if;
+ select count(*) into n from game.online o where o.at>now()-interval '150 seconds';
+ return jsonb_build_object('n',n); end $$;
+revoke execute on function public.inf_ping(text,boolean) from public, authenticated;
+grant execute on function public.inf_ping(text,boolean) to anon;
