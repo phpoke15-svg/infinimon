@@ -138,15 +138,9 @@ create function game.fac_pts(i uuid, v int) returns void language plpgsql set se
  update game.mem set wp=wp+v where u=i; update game.fac set wp=wp+v where id=(select f from game.mem where u=i); end $$;
 create function game.fac_code() returns text language sql volatile set search_path='' as $$ select string_agg(substr('ABCDEFGHJKLMNPQRSTUVWXYZ23456789',1+(get_byte(decode(replace(gen_random_uuid()::text,'-',''),'hex'),x)%32),1),'') from unnest(array[0,1,2,3,4,5,10]) x $$;
 
-create function public.inf_fac(t text, a text, b jsonb default '{}') returns jsonb language plpgsql security definer set search_path='' as $$
-declare i uuid:=game.who(t); m game.mem; g game.fac; v int; s text; d int; x jsonb; r jsonb:='{}'; begin
- if i is null then return game.err('Log in first.'); end if;
- b:=coalesce(b,'{}'); if length(b::text)>9000 or jsonb_typeof(b)<>'object' then return game.err('Bad request.'); end if;
- if not game.ok('fac'||i,60,interval '1 minute') then return game.err('Slow down.'); end if;
- perform game.fac_tick(i);
- if a='list' then return jsonb_build_object('list',(select coalesce(jsonb_agg(y),'[]') from (select jsonb_build_object('id',case when f.open then f.code end,'name',f.name,'col',f.col,'crest',f.crest,'floor',f.floor,'hp',f.hp,'n',(select count(*) from game.mem q where q.f=f.id)) y from game.fac f order by f.floor desc,f.hp,f.made limit 50) z)); end if;
- select * into m from game.mem where u=i for update;
- if a='make' or a='join' then
+create function game.fac_enter(i uuid, a text, b jsonb) returns jsonb language plpgsql set search_path='' as $$
+declare m game.mem; g game.fac; s text; begin
+  select * into m from game.mem where u=i;
   if m.u is not null then return game.err('You are already in a faction.'); end if;
   if not game.ok('facj'||i,12,interval '1 day') then return game.err('You have changed factions a lot today. Try tomorrow.'); end if;
   if a='make' then
@@ -165,6 +159,51 @@ declare i uuid:=game.who(t); m game.mem; g game.fac; v int; s text; d int; x jso
   insert into game.mem(u,f,lead,wk,day) values(i,g.id,a='make',game.week(),(now() at time zone 'utc')::date);
   if a='join' then update game.mem set n=3 where u=i and not game.ok('facd'||i,1,interval '20 hours'); else perform game.ok('facd'||i,1,interval '20 hours'); end if;
   return game.fac_state(i);
+end $$;
+create function game.fac_hit(i uuid, b jsonb) returns jsonb language plpgsql set search_path='' as $$
+declare m game.mem; g game.fac; d int; r jsonb; begin
+  select * into m from game.mem where u=i; select * into g from game.fac where id=m.f;
+  if m.nonce is null or m.nonce<>coalesce(b->>'go','') then return game.err('That attack has already been counted.'); end if;
+  update game.mem set nonce=null where u=i;
+  if m.na<now()-interval '30 minutes' or m.na>now()-interval '4 seconds' then return '{"late":true}'; end if;
+  d:=greatest(0,least(334,coalesce((b->>'d')::numeric,0)::int));
+  perform game.fac_pts(i,10+d/10);
+  if m.nf<>g.floor then r:=jsonb_build_object('fell',true); if m.fl<>m.nf then insert into game.gift(u,fl,name) values(i,m.nf,g.name); update game.mem set fl=m.nf where u=i; end if;
+  else
+   update game.mem set fl=g.floor where u=i;
+   if d>=g.hp then
+    insert into game.gift(u,fl,name) select q.u,g.floor,g.name from game.mem q where q.f=g.id and q.fl=g.floor;
+    update game.fac set floor=floor+1,hp=1000 where id=g.id; r:=jsonb_build_object('clear',g.floor,'d',d);
+   else update game.fac set hp=hp-d where id=g.id; r:=jsonb_build_object('d',d); end if;
+  end if;
+  return r; end $$;
+create function game.fac_lead(i uuid, a text, b jsonb) returns jsonb language plpgsql set search_path='' as $$
+declare m game.mem; g game.fac; begin
+ select * into m from game.mem where u=i; select * into g from game.fac where id=m.f;
+ if a='leave' then
+  delete from game.mem where u=i;
+  if not exists(select 1 from game.mem where f=g.id) then delete from game.fac where id=g.id;
+  elsif m.lead then update game.mem set lead=true where u=(select u from game.mem where f=g.id order by at limit 1); end if;
+ elsif a in('kick','open','lead') then
+  if not m.lead then return game.err('Only the leader can do that.'); end if;
+  if a='open' then update game.fac set open=coalesce((b->>'v')::boolean,false) where id=g.id;
+  else
+   if (b->>'id')::uuid=i or not exists(select 1 from game.mem where u=(b->>'id')::uuid and f=g.id) then return game.err('They are not in your faction.'); end if;
+   if a='kick' then delete from game.mem where u=(b->>'id')::uuid; update game.fac set out=(array_append(out,(b->>'id')::uuid))[greatest(1,cardinality(out)-198):],code=game.fac_code() where id=g.id;
+   else update game.mem set lead=(u=(b->>'id')::uuid) where f=g.id; end if;
+  end if;
+ end if;
+ return '{}'; end $$;
+create function public.inf_fac(t text, a text, b jsonb default '{}') returns jsonb language plpgsql security definer set search_path='' as $$
+declare i uuid:=game.who(t); m game.mem; g game.fac; v int; s text; d int; x jsonb; r jsonb:='{}'; begin
+ if i is null then return game.err('Log in first.'); end if;
+ b:=coalesce(b,'{}'); if length(b::text)>9000 or jsonb_typeof(b)<>'object' then return game.err('Bad request.'); end if;
+ if not game.ok('fac'||i,60,interval '1 minute') then return game.err('Slow down.'); end if;
+ perform game.fac_tick(i);
+ if a='list' then return jsonb_build_object('list',(select coalesce(jsonb_agg(y),'[]') from (select jsonb_build_object('id',case when f.open then f.code end,'name',f.name,'col',f.col,'crest',f.crest,'floor',f.floor,'hp',f.hp,'n',(select count(*) from game.mem q where q.f=f.id)) y from game.fac f order by f.floor desc,f.hp,f.made limit 50) z)); end if;
+ select * into m from game.mem where u=i for update;
+ if a='make' or a='join' then
+  return game.fac_enter(i,a,b);
  end if;
  if a='claim' then
   with q as (delete from game.gift where u=i returning fl) select coalesce(jsonb_agg(q.fl),'[]') into x from q;
@@ -180,19 +219,7 @@ declare i uuid:=game.who(t); m game.mem; g game.fac; v int; s text; d int; x jso
   if m.n>=3 then return game.err('You have used all three attacks today.'); end if;
   s:=game.rnd(); update game.mem set n=n+1,nonce=s,na=now(),nf=g.floor where u=i; r:=jsonb_build_object('go',s,'floor',g.floor,'hp',g.hp);
  elsif a='hit' then
-  if m.nonce is null or m.nonce<>coalesce(b->>'go','') then return game.err('That attack has already been counted.'); end if;
-  update game.mem set nonce=null where u=i;
-  if m.na<now()-interval '30 minutes' or m.na>now()-interval '4 seconds' then return game.fac_state(i)||'{"late":true}'; end if;
-  d:=greatest(0,least(334,coalesce((b->>'d')::numeric,0)::int));
-  perform game.fac_pts(i,10+d/10);
-  if m.nf<>g.floor then r:=jsonb_build_object('fell',true); if m.fl<>m.nf then insert into game.gift(u,fl,name) values(i,m.nf,g.name); update game.mem set fl=m.nf where u=i; end if;
-  else
-   update game.mem set fl=g.floor where u=i;
-   if d>=g.hp then
-    insert into game.gift(u,fl,name) select q.u,g.floor,g.name from game.mem q where q.f=g.id and q.fl=g.floor;
-    update game.fac set floor=floor+1,hp=1000 where id=g.id; r:=jsonb_build_object('clear',g.floor,'d',d);
-   else update game.fac set hp=hp-d where id=g.id; r:=jsonb_build_object('d',d); end if;
-  end if;
+  r:=game.fac_hit(i,b); if r?'error' then return r; end if;
  elsif a='pts' then
   v:=greatest(0,least(60-m.dp,coalesce((b->>'n')::numeric,0)::int)); update game.mem set dp=dp+v where u=i; perform game.fac_pts(i,v);
  elsif a='give' then
@@ -204,18 +231,7 @@ declare i uuid:=game.who(t); m game.mem; g game.fac; v int; s text; d int; x jso
   if m.got&(1<<v)<>0 then return game.err('You already opened that one.'); end if;
   if g.wp<(v+1)*(120+80*(select count(*) from game.mem where f=g.id))/3 then return game.err('The faction is not there yet.'); end if;
   update game.mem set got=got|(1<<v) where u=i; r:=jsonb_build_object('chest',v);
- elsif a='leave' then
-  delete from game.mem where u=i;
-  if not exists(select 1 from game.mem where f=g.id) then delete from game.fac where id=g.id;
-  elsif m.lead then update game.mem set lead=true where u=(select u from game.mem where f=g.id order by at limit 1); end if;
- elsif a in('kick','open','lead') then
-  if not m.lead then return game.err('Only the leader can do that.'); end if;
-  if a='open' then update game.fac set open=coalesce((b->>'v')::boolean,false) where id=g.id;
-  else
-   if (b->>'id')::uuid=i or not exists(select 1 from game.mem where u=(b->>'id')::uuid and f=g.id) then return game.err('They are not in your faction.'); end if;
-   if a='kick' then delete from game.mem where u=(b->>'id')::uuid; update game.fac set out=(array_append(out,(b->>'id')::uuid))[greatest(1,cardinality(out)-198):],code=game.fac_code() where id=g.id;
-   else update game.mem set lead=(u=(b->>'id')::uuid) where f=g.id; end if;
-  end if;
+ elsif a in('leave','kick','open','lead') then r:=game.fac_lead(i,a,b); if r?'error' then return r; end if;
  else return game.err('Bad request.'); end if;
  return game.fac_state(i)||r;
 exception when invalid_text_representation or numeric_value_out_of_range then return game.err('Bad request.'); end $$;
